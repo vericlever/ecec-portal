@@ -270,6 +270,7 @@ async function importOne(
     id: userId,
     organisation_id: org,
     service_id: w.service_id,
+    all_services: w.all_services,
     job_role_id: w.job_role_id,
     full_name: w.full_name,
     email: w.email,
@@ -279,6 +280,20 @@ async function importOne(
   if (profileErr) {
     await admin.auth.admin.deleteUser(userId);
     return { ok: false, error: profileErr.message };
+  }
+
+  // Services beyond the home service. A failure here leaves a working account
+  // with the home service only, so it is a problem note, not a rejection.
+  const serviceProblems: string[] = [];
+  if (w.extra_service_ids.length > 0) {
+    const { error } = await supabase.from("staff_service_assignments").insert(
+      w.extra_service_ids.map((sid) => ({
+        profile_id: userId,
+        service_id: sid,
+        organisation_id: org,
+      })),
+    );
+    if (error) serviceProblems.push(`additional services: ${error.message}`);
   }
 
   // Mirrors the primary role into profile_job_roles too - a second role can
@@ -292,7 +307,7 @@ async function importOne(
   // Everything past this point is data on an account that now exists. A failure
   // here is captured as a problem note, not a rejection - the admin can fill the
   // gap from the staff record rather than re-create the account.
-  const problems: string[] = [];
+  const problems: string[] = [...serviceProblems];
 
   const { error: wdErr } = await supabase.from("worker_details").insert({
     profile_id: userId,

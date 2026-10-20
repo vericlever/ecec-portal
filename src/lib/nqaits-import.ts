@@ -308,6 +308,9 @@ export type ParsedWorker = {
   full_name: string;
   access_tier: AccessTier;
   service_id: string | null;
+  // Extra services beyond the home service_id (staff_service_assignments).
+  extra_service_ids: string[];
+  all_services: boolean;
   job_role_id: string | null;
   onboarding_complete: boolean;
   worker_details: Record<string, unknown>;
@@ -407,19 +410,35 @@ export function validateRow(rec: RawRecord, ctx: ImportContext): RowValidation {
     else accessTier = t;
   }
 
-  // service
+  // service: one name, several separated by ; , or |, or "all services". The
+  // first named service is the home service (profiles.service_id); any others
+  // become staff_service_assignments rows, and "all services" sets all_services.
   let serviceId: string | null = null;
+  let allServices = false;
+  const extraServiceIds: string[] = [];
   const serviceRaw = (g.service ?? "").trim();
   if (serviceRaw === "") {
     if (ctx.services.length === 1) serviceId = ctx.services[0].id;
     else if (ctx.services.length > 1)
       errors.push("Service is required (more than one service in this organisation).");
+  } else if (/^all( services)?$/i.test(serviceRaw)) {
+    allServices = true;
+    // Home service stays unset, so the person is not tied to one centre.
   } else {
-    const s = ctx.services.find(
-      (x) => x.name.toLowerCase() === serviceRaw.toLowerCase(),
-    );
-    if (!s) errors.push(`No service named "${serviceRaw}" in this organisation.`);
-    else serviceId = s.id;
+    const names = serviceRaw
+      .split(/[;,|]/)
+      .map((n) => n.trim())
+      .filter((n) => n !== "");
+    for (const n of names) {
+      const s = ctx.services.find((x) => x.name.toLowerCase() === n.toLowerCase());
+      if (!s) {
+        errors.push(`No service named "${n}" in this organisation.`);
+      } else if (serviceId === null) {
+        serviceId = s.id;
+      } else if (s.id !== serviceId && !extraServiceIds.includes(s.id)) {
+        extraServiceIds.push(s.id);
+      }
+    }
   }
 
   // job role
@@ -565,6 +584,8 @@ export function validateRow(rec: RawRecord, ctx: ImportContext): RowValidation {
     full_name: name,
     access_tier: accessTier,
     service_id: serviceId,
+    extra_service_ids: extraServiceIds,
+    all_services: allServices,
     job_role_id: jobRoleId,
     onboarding_complete: onboardingComplete,
     worker_details: {
