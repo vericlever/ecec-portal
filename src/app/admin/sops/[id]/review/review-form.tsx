@@ -3,6 +3,14 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { submitReview } from "./actions";
+import { uploadSopDocument } from "../../actions";
+
+type Decision =
+  | ""
+  | "stands"
+  | "needs_revision"
+  | "edited_republished"
+  | "edited_not_republished";
 
 type ActionDraft = {
   description: string;
@@ -41,6 +49,9 @@ export function ReviewForm({
   initialReason,
   actionsNeedingVerdict,
   governingPolicies,
+  canEdit,
+  initialBody,
+  sourceDoc,
 }: {
   sopId: string;
   staff: { id: string; full_name: string }[];
@@ -48,16 +59,48 @@ export function ReviewForm({
   initialReason: string;
   actionsNeedingVerdict: ActionNeedingVerdict[];
   governingPolicies: { id: string; name: string }[];
+  canEdit: boolean;
+  initialBody: string;
+  sourceDoc: { id: string; fileName: string; byteSize: number | null } | null;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const docRef = useRef<HTMLInputElement>(null);
 
   const [practice, setPractice] = useState("");
   const [outcome, setOutcome] = useState("");
-  const [decision, setDecision] = useState<"" | "stands" | "needs_revision">("");
+  const [decision, setDecision] = useState<Decision>("");
+  const [body, setBody] = useState(initialBody);
+  const [docMsg, setDocMsg] = useState<string | null>(null);
+  const [doc, setDoc] = useState(sourceDoc);
+  const isEdit = decision === "edited_republished" || decision === "edited_not_republished";
+
+  function uploadDoc() {
+    setDocMsg(null);
+    const f = docRef.current?.files?.[0];
+    if (!f) return setDocMsg("Choose a file first.");
+    if (body !== initialBody && !window.confirm("This replaces the text you have edited below with text from the new file. Continue?")) {
+      return;
+    }
+    start(async () => {
+      const fd = new FormData();
+      fd.set("file", f);
+      fd.set("replaceBody", "1");
+      const r = await uploadSopDocument(sopId, fd);
+      if (!r.ok) return setDocMsg(r.error);
+      setDoc({ id: r.documentId, fileName: f.name, byteSize: f.size });
+      if (r.extractedText) setBody(r.extractedText);
+      setDocMsg(
+        r.extractedText
+          ? "Document replaced. The text below now matches it; check it before saving the review."
+          : "Document replaced, but its text could not be read. Edit the text below by hand.",
+      );
+      if (docRef.current) docRef.current.value = "";
+    });
+  }
   const [actions, setActions] = useState<ActionDraft[]>([]);
 
   const [trigger, setTrigger] = useState<Trigger>(initialTrigger);
@@ -87,6 +130,13 @@ export function ReviewForm({
     if (!practice.trim()) return setErr("Describe practice across the team.");
     if (!outcome.trim()) return setErr("Describe what the outcomes tell you.");
     if (!decision) return setErr("Choose a decision.");
+    if (isEdit && !body.trim()) return setErr("The procedure text cannot be empty.");
+    if (
+      decision === "edited_republished" &&
+      !window.confirm("Publish this as a new version? Staff will be asked to read and sign it again.")
+    ) {
+      return;
+    }
     const badAction = actions.find((a) => !a.description.trim() || !a.ownerId || !a.dueDate);
     if (badAction) return setErr("Fill in every action, or remove it.");
     const missingVerdict = actionsNeedingVerdict.find((a) => !verdicts[a.id]);
@@ -98,6 +148,7 @@ export function ReviewForm({
       fd.set("practice", practice);
       fd.set("outcome", outcome);
       fd.set("decision", decision);
+      if (isEdit) fd.set("body", body);
       fd.set("actions", JSON.stringify(actions));
       fd.set("trigger", trigger);
       fd.set("reason", reason);
@@ -312,7 +363,84 @@ export function ReviewForm({
             />
             Procedure needs revision
           </label>
+          {canEdit && (
+            <>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="decision"
+                  checked={decision === "edited_republished"}
+                  onChange={() => setDecision("edited_republished")}
+                />
+                Procedure edited and republished
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="decision"
+                  checked={decision === "edited_not_republished"}
+                  onChange={() => setDecision("edited_not_republished")}
+                />
+                Procedure edited but republication not necessary
+              </label>
+            </>
+          )}
         </div>
+
+        {canEdit && isEdit && (
+          <div className="mt-3 space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
+            <p className="text-xs text-slate-600">
+              {decision === "edited_republished"
+                ? "Saving the review publishes this text as a new version, and staff are asked to read and sign it again."
+                : "Saving the review updates the live text in place. No new version is created and staff are not asked to sign again. Use this for minor wording only."}
+            </p>
+            <div>
+              <span className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Source document
+              </span>
+              {doc ? (
+                <p className="mt-1 text-sm">
+                  <a href={`/api/documents/${doc.id}`} className="font-medium text-slate-800 underline">
+                    {doc.fileName}
+                  </a>
+                  {doc.byteSize != null && (
+                    <span className="text-slate-400"> · {(doc.byteSize / 1024).toFixed(0)} KB</span>
+                  )}
+                </p>
+              ) : (
+                <p className="mt-1 text-sm text-slate-500">No document uploaded.</p>
+              )}
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <input
+                  ref={docRef}
+                  type="file"
+                  accept=".docx,.pdf,.txt,.md,.html,.htm"
+                  className="text-sm text-slate-600 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium"
+                />
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={uploadDoc}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40"
+                >
+                  Upload / replace
+                </button>
+              </div>
+              {docMsg && <p className="mt-1 text-xs text-slate-600">{docMsg}</p>}
+            </div>
+            <div>
+              <span className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Procedure text staff read and sign
+              </span>
+              <textarea
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                rows={16}
+                className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs"
+              />
+            </div>
+          </div>
+        )}
         {governingPolicies.length > 0 && (
           <div className="mt-3 space-y-1.5">
             <label className="flex items-center gap-2 text-sm">

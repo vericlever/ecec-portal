@@ -312,10 +312,60 @@ export async function deleteSop(id: string): Promise<Result> {
   return { ok: true };
 }
 
+// Minor wording fix from a review: overwrites the live published text without
+// a new version, so no re-sign is requested. The audit trail is the history
+// event below plus the review itself.
+export async function updatePublishedBodyInPlace(id: string, body: string): Promise<Result> {
+  const owned = await ownedSop(id);
+  if (!owned) return { ok: false, error: "Procedure not found." };
+  if (owned.sop.published_version == null) {
+    return { ok: false, error: "This procedure is not published yet." };
+  }
+  const text = body.trim();
+  if (!text) return { ok: false, error: "The procedure text cannot be empty." };
+  const db = createClient();
+
+  const { error } = await db
+    .from("sops")
+    .update({ body: text, published_body: text, updated_by: owned.me.id })
+    .eq("id", id);
+  if (error) return { ok: false, error: error.message };
+
+  await logSopEvent(db, {
+    organisationId: owned.sop.organisation_id,
+    sopId: id,
+    eventType: "edit",
+    actorId: owned.me.id,
+    note: `Published v${owned.sop.published_version} edited in place, not republished`,
+  });
+
+  // Keep AI Staff Q&A in step with the live text. Never fails the edit.
+  try {
+    if (await aiQaEnabledFor(db, owned.sop.organisation_id)) {
+      await db.from("embedding_jobs").insert({
+        organisation_id: owned.sop.organisation_id,
+        document_type: "sop",
+        document_id: id,
+        document_version: owned.sop.published_version,
+      });
+    }
+  } catch {
+    // Picked up by the cron worker regardless.
+  }
+
+  revalidatePath(`/admin/sops/${id}`);
+  revalidatePath("/admin/sops");
+  revalidatePath("/sops");
+  return { ok: true };
+}
+
 export async function uploadSopDocument(
   id: string,
   formData: FormData,
-): Promise<{ ok: true; needsReview: boolean } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; needsReview: boolean; extractedText: string | null; documentId: string }
+  | { ok: false; error: string }
+> {
   const owned = await ownedSop(id);
   if (!owned) return { ok: false, error: "Procedure not found." };
   const file = formData.get("file");
@@ -347,13 +397,24 @@ export async function uploadSopDocument(
     source_document_id: stored.document.id,
     updated_by: owned.me.id,
   };
-  if ((!owned.sop.body || !owned.sop.body.trim()) && stored.document.extracted_text) {
+  // From the review page the new file replaces the draft text outright
+  // (still unpublished until the review decision says so).
+  const replaceBody = formData.get("replaceBody") === "1";
+  if (
+    stored.document.extracted_text &&
+    (replaceBody || !owned.sop.body || !owned.sop.body.trim())
+  ) {
     patch.body = stored.document.extracted_text;
   }
   await db.from("sops").update(patch).eq("id", id);
 
   revalidatePath(`/admin/sops/${id}`);
-  return { ok: true, needsReview: stored.document.needs_review };
+  return {
+    ok: true,
+    needsReview: stored.document.needs_review,
+    extractedText: stored.document.extracted_text,
+    documentId: stored.document.id,
+  };
 }
 
 // The reverse direction of linkSop/unlinkSop in ../policies/actions.ts - same

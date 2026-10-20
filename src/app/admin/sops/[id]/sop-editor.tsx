@@ -29,6 +29,7 @@ import {
 } from "../actions";
 import { setActionStatus } from "./review/actions";
 import { TagPicker } from "@/app/admin/_tags/tag-picker";
+import type { ReviewDecision } from "@/lib/sop-review-status";
 import { MarkdownBody } from "@/components/markdown-body";
 import { ComprehensionEditor, type ComprehensionQuestionRow } from "./comprehension-editor";
 import {
@@ -54,7 +55,7 @@ type Sop = {
   review_period_months: number;
   next_review_date: string | null;
   last_reviewed_at: string | null;
-  latest_decision: "stands" | "needs_revision" | null;
+  latest_decision: ReviewDecision | null;
   suggested_evidence: string;
 };
 
@@ -245,7 +246,11 @@ export function SopEditor({
                 ? "Needs revision"
                 : sop.latest_decision === "stands"
                   ? "Stands as written"
-                  : "—"}
+                  : sop.latest_decision === "edited_republished"
+                    ? "Edited and republished"
+                    : sop.latest_decision === "edited_not_republished"
+                      ? "Edited, not republished"
+                      : "—"}
             </dd>
           </div>
           <div>

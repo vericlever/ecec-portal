@@ -2,10 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { getProfile, isManager } from "@/lib/auth";
+import { canEditContent } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
 import { storeReviewEvidence } from "@/lib/documents/store";
+import { publishSop, updatePublishedBodyInPlace, updateSopBody } from "../../actions";
 
 type Result = { ok: true } | { ok: false; error: string };
+
+const DECISIONS = ["stands", "needs_revision", "edited_republished", "edited_not_republished"];
 
 type ActionInput = {
   description: string;
@@ -38,8 +42,18 @@ export async function submitReview(sopId: string, formData: FormData): Promise<R
   if (!outcome) {
     return { ok: false, error: "Describe what the outcomes tell you." };
   }
-  if (decision !== "stands" && decision !== "needs_revision") {
+  if (!DECISIONS.includes(decision)) {
     return { ok: false, error: "Choose a decision." };
+  }
+  const editedBody = String(formData.get("body") ?? "");
+  const isEdit = decision === "edited_republished" || decision === "edited_not_republished";
+  if (isEdit) {
+    if (!canEditContent(me.access_tier)) {
+      return { ok: false, error: "Only a policy manager or admin can edit a procedure." };
+    }
+    if (!editedBody.trim()) {
+      return { ok: false, error: "The procedure text cannot be empty." };
+    }
   }
   if (!["scheduled", "outcome_data", "staff_feedback", "management_decision"].includes(trigger)) {
     return { ok: false, error: "Choose a trigger." };
@@ -147,6 +161,20 @@ export async function submitReview(sopId: string, formData: FormData): Promise<R
     });
     if (!stored.ok) return { ok: false, error: stored.error };
     evidencePath = stored.path;
+  }
+
+  // Apply the edit before the review is recorded, so a failed publish never
+  // leaves a review claiming a change that did not happen. Republishing goes
+  // through the same publishSop as the Publish button (job role check,
+  // version bump, AI re-embed); staff re-sign against the new version.
+  if (decision === "edited_republished") {
+    const saved = await updateSopBody(sopId, editedBody);
+    if (!saved.ok) return saved;
+    const published = await publishSop(sopId);
+    if (!published.ok) return published;
+  } else if (decision === "edited_not_republished") {
+    const saved = await updatePublishedBodyInPlace(sopId, editedBody);
+    if (!saved.ok) return saved;
   }
 
   // previous_review_id links the chain for the report - the most recent

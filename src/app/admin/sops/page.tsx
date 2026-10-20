@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { reviewState } from "@/lib/sop-review";
 import { procedureCategories } from "@/lib/policy-categories";
 import { AdminListFilters } from "../_filters/list-filters";
-import { sopReviewStatusMap } from "@/lib/sop-review-status";
+import { sopReviewStatusMap, type ReviewDecision } from "@/lib/sop-review-status";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,7 @@ type SopRow = {
   published_version: number | null;
   service_id: string | null;
   next_review_date: string | null;
-  latest_decision: "stands" | "needs_revision" | null;
+  latest_decision: ReviewDecision | null;
 };
 
 function statusOf(s: SopRow): { label: string; tone: "grey" | "amber" | "green" | "blue" } {

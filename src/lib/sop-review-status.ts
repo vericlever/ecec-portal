@@ -8,13 +8,19 @@ import { createClient } from "@/lib/supabase/server";
 
 type ServerClient = ReturnType<typeof createClient>;
 
+export type ReviewDecision =
+  | "stands"
+  | "needs_revision"
+  | "edited_republished"
+  | "edited_not_republished";
+
 export type SopReviewStatusRow = {
   lastReviewedAt: string | null;
   nextReviewDate: string | null;
   // The decision on the most recent review, if any - "needs_revision" is how
   // a procedure surfaces in the content editor's queue (dashboard, list
   // badges), derived rather than a stored flag. Never written directly.
-  latestDecision: "stands" | "needs_revision" | null;
+  latestDecision: ReviewDecision | null;
 };
 
 // All SOPs in the caller's org (RLS-scoped, same as any other query here).
@@ -29,7 +35,7 @@ export async function sopReviewStatusMap(
     map.set(r.sop_id as string, {
       lastReviewedAt: (r.last_reviewed_at as string | null) ?? null,
       nextReviewDate: (r.next_review_date as string | null) ?? null,
-      latestDecision: (r.latest_decision as "stands" | "needs_revision" | null) ?? null,
+      latestDecision: (r.latest_decision as ReviewDecision | null) ?? null,
     });
   }
   return map;
@@ -47,6 +53,6 @@ export async function sopReviewStatusFor(
   return {
     lastReviewedAt: (data?.last_reviewed_at as string | null) ?? null,
     nextReviewDate: (data?.next_review_date as string | null) ?? null,
-    latestDecision: (data?.latest_decision as "stands" | "needs_revision" | null) ?? null,
+    latestDecision: (data?.latest_decision as ReviewDecision | null) ?? null,
   };
 }

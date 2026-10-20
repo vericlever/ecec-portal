@@ -106,7 +106,11 @@ export default async function SopDetailPage({
       note:
         r.decision === "needs_revision"
           ? "Decided the procedure needs revision"
-          : "Decided the procedure stands as written",
+          : r.decision === "edited_republished"
+            ? "Edited the procedure and republished it"
+            : r.decision === "edited_not_republished"
+              ? "Edited the procedure, republication not necessary"
+              : "Decided the procedure stands as written",
       at: r.reviewed_at as string,
       actor: r.reviewed_by
         ? (actorName.get(r.reviewed_by as string) ?? "Someone")

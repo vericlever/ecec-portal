@@ -6,9 +6,17 @@ import { documentTags } from "@/lib/document-tags";
 import { CHILD_SAFE_STANDARDS, NQS_QUALITY_AREAS } from "@/lib/tags";
 import { fmtReviewDate } from "@/lib/sop-review";
 import { buildReviewContext } from "@/lib/review-context";
+import { canEditContent } from "@/lib/roles";
 import { ReviewForm } from "./review-form";
 
 export const dynamic = "force-dynamic";
+
+const DECISION_LABEL: Record<string, string> = {
+  stands: "Stood as written",
+  needs_revision: "Needed revision",
+  edited_republished: "Edited and republished",
+  edited_not_republished: "Edited, not republished",
+};
 
 export default async function ReviewSopPage({
   params,
@@ -20,7 +28,7 @@ export default async function ReviewSopPage({
 
   const { data: sop } = await supabase
     .from("sops")
-    .select("id, name, organisation_id, published_version, last_reviewed_at")
+    .select("id, name, organisation_id, published_version, last_reviewed_at, body, source_document_id")
     .eq("id", params.id)
     .maybeSingle();
   if (!sop || sop.organisation_id !== me.organisation_id) notFound();
@@ -138,6 +146,14 @@ export default async function ReviewSopPage({
     wasTooEarly: a.effectiveness === "too_early",
   }));
 
+  const { data: sourceDoc } = sop.source_document_id
+    ? await supabase
+        .from("documents")
+        .select("id, file_name, byte_size")
+        .eq("id", sop.source_document_id)
+        .maybeSingle()
+    : { data: null };
+
   const reviewContext = await buildReviewContext(
     supabase,
     me.organisation_id!,
@@ -204,7 +220,7 @@ export default async function ReviewSopPage({
           <div className="mt-4 border-t border-slate-100 pt-3">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
               Previous review · {fmtReviewDate(previous.reviewed_at as string)} ·{" "}
-              {previous.decision === "needs_revision" ? "Needed revision" : "Stood as written"}
+              {DECISION_LABEL[previous.decision as string] ?? "Stood as written"}
             </p>
             <p className="mt-2 text-xs font-semibold text-slate-500">Practice (level 3)</p>
             <p className="text-slate-700">{previous.practice_reflection as string}</p>
@@ -248,6 +264,17 @@ export default async function ReviewSopPage({
         initialReason={reviewContext.reason}
         actionsNeedingVerdict={actionsNeedingVerdict}
         governingPolicies={(policyRows ?? []) as { id: string; name: string }[]}
+        canEdit={canEditContent(me.access_tier)}
+        initialBody={(sop.body as string | null) ?? ""}
+        sourceDoc={
+          sourceDoc
+            ? {
+                id: sourceDoc.id as string,
+                fileName: sourceDoc.file_name as string,
+                byteSize: (sourceDoc.byte_size as number | null) ?? null,
+              }
+            : null
+        }
       />
     </div>
   );
