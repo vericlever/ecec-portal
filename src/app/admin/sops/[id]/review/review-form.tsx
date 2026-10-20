@@ -76,6 +76,7 @@ export function ReviewForm({
   const [body, setBody] = useState(initialBody);
   const [docMsg, setDocMsg] = useState<string | null>(null);
   const [doc, setDoc] = useState(sourceDoc);
+  const dirty = canEdit && body !== initialBody;
   const isEdit = decision === "edited_republished" || decision === "edited_not_republished";
 
   function uploadDoc() {
@@ -130,6 +131,11 @@ export function ReviewForm({
     if (!practice.trim()) return setErr("Describe practice across the team.");
     if (!outcome.trim()) return setErr("Describe what the outcomes tell you.");
     if (!decision) return setErr("Choose a decision.");
+    if (dirty && !isEdit) {
+      return setErr(
+        "You have edited the procedure text. Choose 'edited and republished' or 'edited but republication not necessary' to save it, or undo your edits.",
+      );
+    }
     if (isEdit && !body.trim()) return setErr("The procedure text cannot be empty.");
     if (
       decision === "edited_republished" &&
@@ -332,6 +338,66 @@ export function ReviewForm({
         </div>
       )}
 
+        {canEdit && (
+          <div className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
+            <p className="text-xs text-slate-600">
+              Edit the procedure here as part of the review. To keep your edits, choose
+              &quot;edited and republished&quot; (new version, staff sign again) or &quot;edited but
+              republication not necessary&quot; (live text updated in place, minor wording only) below.
+            </p>
+            <div>
+              <span className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Source document
+              </span>
+              {doc ? (
+                <p className="mt-1 text-sm">
+                  <a href={`/api/documents/${doc.id}`} className="font-medium text-slate-800 underline">
+                    {doc.fileName}
+                  </a>
+                  {doc.byteSize != null && (
+                    <span className="text-slate-400"> · {(doc.byteSize / 1024).toFixed(0)} KB</span>
+                  )}
+                </p>
+              ) : (
+                <p className="mt-1 text-sm text-slate-500">No document uploaded.</p>
+              )}
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <input
+                  ref={docRef}
+                  type="file"
+                  accept=".docx,.pdf,.txt,.md,.html,.htm"
+                  className="text-sm text-slate-600 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium"
+                />
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={uploadDoc}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40"
+                >
+                  Upload / replace
+                </button>
+              </div>
+              {docMsg && <p className="mt-1 text-xs text-slate-600">{docMsg}</p>}
+            </div>
+            <div>
+              <span className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Procedure text staff read and sign
+              </span>
+              <textarea
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                rows={16}
+                className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs"
+              />
+              {dirty && (
+                <p className="mt-1 text-xs text-amber-700">
+                  You have unsaved edits. Choose one of the two edited decisions below to save them.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
       <div>
         <span className="block text-sm font-medium text-slate-700">Evidence (optional)</span>
         <p className="mt-0.5 text-xs text-slate-500">Whatever you are already holding.</p>
@@ -387,60 +453,6 @@ export function ReviewForm({
           )}
         </div>
 
-        {canEdit && isEdit && (
-          <div className="mt-3 space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
-            <p className="text-xs text-slate-600">
-              {decision === "edited_republished"
-                ? "Saving the review publishes this text as a new version, and staff are asked to read and sign it again."
-                : "Saving the review updates the live text in place. No new version is created and staff are not asked to sign again. Use this for minor wording only."}
-            </p>
-            <div>
-              <span className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Source document
-              </span>
-              {doc ? (
-                <p className="mt-1 text-sm">
-                  <a href={`/api/documents/${doc.id}`} className="font-medium text-slate-800 underline">
-                    {doc.fileName}
-                  </a>
-                  {doc.byteSize != null && (
-                    <span className="text-slate-400"> · {(doc.byteSize / 1024).toFixed(0)} KB</span>
-                  )}
-                </p>
-              ) : (
-                <p className="mt-1 text-sm text-slate-500">No document uploaded.</p>
-              )}
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <input
-                  ref={docRef}
-                  type="file"
-                  accept=".docx,.pdf,.txt,.md,.html,.htm"
-                  className="text-sm text-slate-600 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium"
-                />
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={uploadDoc}
-                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40"
-                >
-                  Upload / replace
-                </button>
-              </div>
-              {docMsg && <p className="mt-1 text-xs text-slate-600">{docMsg}</p>}
-            </div>
-            <div>
-              <span className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Procedure text staff read and sign
-              </span>
-              <textarea
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                rows={16}
-                className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs"
-              />
-            </div>
-          </div>
-        )}
         {governingPolicies.length > 0 && (
           <div className="mt-3 space-y-1.5">
             <label className="flex items-center gap-2 text-sm">

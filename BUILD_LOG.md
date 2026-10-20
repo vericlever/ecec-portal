@@ -267,6 +267,7 @@ written.
 | 0093_multi_service_reach.sql | A manager/HR manager's reach can now include more than one service (`profiles.all_services`, `staff_service_assignments`), not just their single home service. Rewrites `covers_service()`/`can_manage_worker()`/`can_manage_hr()` to go through the new `reaches_service()` function, and fixes `contracts_write`'s and `profiles_update`'s manager-reach branches, which had their own inline single-service checks that bypassed those functions entirely |
 | 0094_drop_unused_bedrock_embedding_column.sql | Step 58, A4a. Drops `content_chunks.embedding_bedrock` (0086) - the Voyage-to-Bedrock embedding cutover it was added for was cancelled after live testing found a real retrieval-quality regression. Originally written and applied as 0093, renumbered to 0094 after discovering another concurrent session had independently taken 0093 for unrelated work (see the 28 September 2026 chronological entry) |
 | 0095_outcome_records_periods.sql | Step 59, revision A. `outcome_records` becomes a periodic bulk record: `source_type` enum replaced (`incident_reports`, `staff_feedback`, `parent_feedback`, `regulator`, `other`), `event_date` replaced by `period_start`/`period_end` with a check constraint, overlap index added; `outcome_record_links.evidence` (jsonb, verified `{line, excerpt}` citations). The tables were confirmed empty first, so 0088's enum was dropped and recreated rather than migrated |
+| 0096_review_decision_edited.sql | Review page editing. Adds `edited_republished` and `edited_not_republished` to the `sop_review_decision` enum |
 
 ## Chronological log
 
@@ -1037,6 +1038,36 @@ Typechecks clean; not yet viewed live.
   12 month review metrics read 0). Not yet viewed signed in on screen: the dev server compiled
   the new pages and redirected to login, and the numbers and PDFs were checked against the live
   database with the service role instead.
+
+### 20 October 2026
+
+**Review page: edit and republish a procedure in the moment.** A manager reviewing a
+procedure could not change it without leaving the review. The review page now shows the
+source document, an Upload / replace control and the editable procedure text, for the
+policy manager and admin tiers (the same tiers that can edit content elsewhere). Manager
+(staff) users do not see the panel.
+
+- The Decision field is now four options: stands as written, needs revision, edited and
+  republished, edited but republication not necessary. Migration 0096 adds the two enum
+  values. Neither edit decision counts as "needs revision", so the procedure leaves the
+  content editor queue once the review is saved.
+- Edited and republished: saves the text, then publishes through the same `publishSop` as the
+  Publish button (job role check, next version number, AI re-embed queued), so staff are asked
+  to read and sign the new version. A confirm prompt appears first. The edit and publish run
+  before the review row is written, so a failed publish never leaves a review claiming a
+  change that did not happen.
+- Edited but republication not necessary: `updatePublishedBodyInPlace` overwrites both the
+  draft and the live published text without a new version or re-sign, logs an "edit" event in
+  the procedure history, and queues a re-embed for the current version. Decision (Zeke):
+  chosen over keeping the published version live, on the understanding that it is for minor
+  wording only. Signed-off content does change silently, so the audit trail is the history
+  event plus the review record.
+- Upload / replace on the review page replaces the draft text with the extracted text of the
+  new file (with a confirm if the box was already edited). Editing text and then choosing
+  "stands" or "needs revision" is blocked with a message, so edits are never dropped quietly.
+- Not yet covered: `REVISION_REVIEW_CYCLE_V2.md` (untracked) still describes `decision` as
+  `stands` or `needs_revision` only. The Child Safety Standards report was not checked for how
+  it treats the new decision values.
 
 ## Corrections against BUILD_PLAN.md
 
