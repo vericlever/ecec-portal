@@ -40,6 +40,33 @@ function RenewalBadge({ contract }: { contract: ContractRow }) {
   );
 }
 
+// Inline PDF preview. Phones (Android Chrome in particular) cannot render a PDF
+// inside a page and show a grey "Open" placeholder whose link is the
+// short-lived signed storage URL the iframe resolved to - it expires after two
+// minutes, so tapping it later gives an "InvalidJWT" error. Below the md
+// breakpoint show a plain button instead; it goes through /api/documents each
+// time, which mints a fresh link on every tap.
+function PdfPreview({ documentId, title }: { documentId: string; title: string }) {
+  const href = `/api/documents/${documentId}?inline=1`;
+  return (
+    <>
+      <iframe
+        src={href}
+        className="mt-2 hidden h-80 w-full rounded-md border border-slate-200 md:block"
+        title={title}
+      />
+      <a
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        className="mt-2 block rounded-md border border-slate-300 bg-slate-50 px-3 py-3 text-center text-sm font-medium text-slate-800 md:hidden"
+      >
+        Open document to read it
+      </a>
+    </>
+  );
+}
+
 type Common = {
   kind: ContractKind;
   canManage: boolean;
@@ -131,9 +158,8 @@ function ActiveItem({ item, ...c }: { item: ContractRow } & Common) {
       )}
 
       {!item.signed_at && item.document_id && (
-        <iframe
-          src={`/api/documents/${item.document_id}?inline=1`}
-          className="mt-2 h-80 w-full rounded-md border border-slate-200"
+        <PdfPreview
+          documentId={item.document_id}
           title={`${item.title ?? "Contract"} preview`}
         />
       )}
@@ -142,6 +168,10 @@ function ActiveItem({ item, ...c }: { item: ContractRow } & Common) {
         <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-3">
           <p className="mb-2 text-sm text-amber-900">
             Sign to read and accept this {nameLow}.
+          </p>
+          <p className="mb-2 text-xs text-amber-900">
+            Draw your signature in the box below, type your name and tick the
+            box. Marking or drawing on the PDF itself does not sign it.
           </p>
           <SignForm
             pending={pending}
@@ -169,9 +199,8 @@ function ActiveItem({ item, ...c }: { item: ContractRow } & Common) {
       {item.signed_at && (
         <div className="mt-2">
           {item.signed_copy_document_id ? (
-            <iframe
-              src={`/api/documents/${item.signed_copy_document_id}?inline=1`}
-              className="h-80 w-full rounded-md border border-slate-200"
+            <PdfPreview
+              documentId={item.signed_copy_document_id}
               title={`Signed ${nameLow} preview`}
             />
           ) : (
