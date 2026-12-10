@@ -268,6 +268,8 @@ written.
 | 0094_drop_unused_bedrock_embedding_column.sql | Step 58, A4a. Drops `content_chunks.embedding_bedrock` (0086) - the Voyage-to-Bedrock embedding cutover it was added for was cancelled after live testing found a real retrieval-quality regression. Originally written and applied as 0093, renumbered to 0094 after discovering another concurrent session had independently taken 0093 for unrelated work (see the 28 September 2026 chronological entry) |
 | 0095_outcome_records_periods.sql | Step 59, revision A. `outcome_records` becomes a periodic bulk record: `source_type` enum replaced (`incident_reports`, `staff_feedback`, `parent_feedback`, `regulator`, `other`), `event_date` replaced by `period_start`/`period_end` with a check constraint, overlap index added; `outcome_record_links.evidence` (jsonb, verified `{line, excerpt}` citations). The tables were confirmed empty first, so 0088's enum was dropped and recreated rather than migrated |
 | 0096_review_decision_edited.sql | Review page editing. Adds `edited_republished` and `edited_not_republished` to the `sop_review_decision` enum |
+| 0097_ifa_documents.sql | Other countersigned agreements. Adds `contracts.kind` and makes the supersede trigger apply per kind. Superseded in practice by 0098: the live database received 0097 and 0098 together as one idempotent script, so the intermediate `ifa` kind never existed there |
+| 0098_other_agreements.sql | Other countersigned agreements. `kind` is `contract` or `other`; adds `contracts.title` (required for `other`) and `signed_on_paper` (archive-only record, constrained to be superseded). Supersede trigger now only retires an earlier employment contract, so several `other` agreements can be active at once. Applied through the Supabase SQL Editor on 10 December 2026, not `scripts/run-sql.mjs` |
 
 ## Chronological log
 
@@ -1068,6 +1070,38 @@ policy manager and admin tiers (the same tiers that can edit content elsewhere).
 - Not yet covered: `REVISION_REVIEW_CYCLE_V2.md` (untracked) still describes `decision` as
   `stands` or `needs_revision` only. The Child Safety Standards report was not checked for how
   it treats the new decision values.
+
+### 10 December 2026
+
+**Other countersigned agreements (IFAs).** Individual Flexibility Agreements were signed on
+paper last year. This year each staff member's IFA is uploaded as its own PDF and signed and
+countersigned in the portal, through the existing contract signing flow rather than a new one.
+
+- Stored on the `contracts` table with a `kind` column (migrations 0097, 0098), so contracts_select,
+  contracts_write, the documents policies, `sign_own_contract`, `countersign_contract`,
+  `set_contract_signed_copy` and the self-countersign block all apply unchanged. Decision (Zeke):
+  one generic "Other countersigned agreements" section with a free-text title per document, over
+  a typed list of agreement types in Organisation Settings. A types list can be added later as
+  a dropdown feeding the same title field.
+- A second panel on the staff record, My Agreements and Onboarding. Several can be active at
+  once; uploading one never retires another or the employment contract. "Move to archive"
+  retires a fully signed agreement. No period, expiry or renewal.
+- Paper-signed copies can be filed straight into an Archived list (`signed_on_paper`), stored
+  already superseded, so no active query, reminder, countersign queue or outstanding count
+  sees them and the signing functions refuse them. The staff member and admins and HR managers
+  can open them. Previously replaced employment contracts now show in an Archived section on
+  both panels, with the fully signed copy linked, and staff with only archived items still see
+  the section.
+- Signing emails, the verification queue, reminders and the signed copy PDF use the
+  agreement's own title. Every query meaning "the employment contract" now filters on kind
+  (`reports.ts` would otherwise have errored on `maybeSingle()` with two active rows).
+- Verified: type check and lint clean, migrations applied to the live database and confirmed
+  (29 existing contracts untouched, all `contract`), and the add-agreement flow trialled in the
+  local dev server against the Science Kinder admin account. A real RSG staff member's
+  signing and countersigning round trip has not yet been run.
+- Not covered: unsigned `other` agreements count towards the staff-list outstanding figure and
+  the admin overview's unsigned list as they share the contracts queries, which is intended;
+  the wording on those two surfaces was not checked or changed. Scans must be PDF, one at a time.
 
 ## Corrections against BUILD_PLAN.md
 
