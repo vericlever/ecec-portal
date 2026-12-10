@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ReportDownloadButton } from "@/app/reports/report-download-button";
-import type { ContractRow } from "@/lib/contracts";
+import type { ContractKind, ContractRow } from "@/lib/contracts";
 import { renewalState, executionState } from "@/lib/contracts";
 import {
   uploadContract,
@@ -11,6 +11,7 @@ import {
   signOwnContract,
   countersignContract,
   regenerateSignedCopy,
+  archiveAgreement,
 } from "./actions";
 import { fmtDate as fmtDateOnly, fmtDateTime } from "@/lib/format-date";
 import { contractDueDate, dueSignoffPhrase, isOverdue } from "@/lib/signoff-clock";
@@ -39,6 +40,287 @@ function RenewalBadge({ contract }: { contract: ContractRow }) {
   );
 }
 
+type Common = {
+  kind: ContractKind;
+  canManage: boolean;
+  canSign: boolean;
+  timezone: string;
+  paused: boolean;
+  pausedDaysBanked: number;
+};
+
+// One active contract or agreement: its details, the signing controls and the
+// signed copy. Rendered once for an employment contract, once per agreement
+// for "other" agreements (a person can hold several at a time).
+function ActiveItem({ item, ...c }: { item: ContractRow } & Common) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const isOther = c.kind === "other";
+  const nameLow = isOther ? "agreement" : "contract";
+
+  const execution = executionState(item);
+  const due = contractDueDate(item.created_at, c.pausedDaysBanked);
+  const signOverdue = !item.signed_at && !c.paused ? isOverdue(due) : false;
+
+  const run = (fn: () => Promise<{ ok: true } | { ok: false; error: string }>) =>
+    start(async () => {
+      setError(null);
+      const r = await fn();
+      if (r.ok) router.refresh();
+      else setError(r.error);
+    });
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-slate-800">
+          {isOther
+            ? item.title
+            : item.period_type === "fixed"
+              ? "Fixed period"
+              : "No fixed period"}
+        </span>
+        {!isOther && <RenewalBadge contract={item} />}
+      </div>
+      <dl className="mt-1 grid grid-cols-2 gap-x-6 gap-y-0.5 text-sm">
+        <dt className="text-slate-500">{isOther ? "Date of agreement" : "Start date"}</dt>
+        <dd className="text-slate-800">{fmtDate(item.start_date)}</dd>
+        {!isOther && item.period_type === "fixed" && (
+          <>
+            <dt className="text-slate-500">Length</dt>
+            <dd className="text-slate-800">{item.duration_months} months</dd>
+            <dt className="text-slate-500">Expiry</dt>
+            <dd className="text-slate-800">{fmtDate(item.expiry_date)}</dd>
+          </>
+        )}
+        {item.notes && (
+          <>
+            <dt className="text-slate-500">Notes</dt>
+            <dd className="text-slate-800">{item.notes}</dd>
+          </>
+        )}
+        <dt className="text-slate-500">Signed by staff member</dt>
+        <dd
+          className={
+            item.signed_at
+              ? "text-slate-800"
+              : signOverdue
+                ? "font-medium text-red-700"
+                : "text-slate-800"
+          }
+        >
+          {item.signed_at
+            ? `${item.signed_name ?? "Yes"} · ${fmtDateTime(item.signed_at, c.timezone)}`
+            : c.paused
+              ? "Not signed yet · Paused"
+              : `Not signed yet · ${dueSignoffPhrase(due)}`}
+        </dd>
+        <dt className="text-slate-500">Countersigned</dt>
+        <dd className="text-slate-800">
+          {item.countersigned_at
+            ? `${item.countersigned_name ?? "Yes"} · ${fmtDateTime(item.countersigned_at, c.timezone)}`
+            : "Not yet"}
+        </dd>
+      </dl>
+
+      {execution === "executed" && (
+        <p className="mt-2 rounded-md border border-green-200 bg-green-50 p-2.5 text-sm text-green-800">
+          Fully executed - signed by both parties.
+        </p>
+      )}
+
+      {!item.signed_at && item.document_id && (
+        <iframe
+          src={`/api/documents/${item.document_id}?inline=1`}
+          className="mt-2 h-80 w-full rounded-md border border-slate-200"
+          title={`${item.title ?? "Contract"} preview`}
+        />
+      )}
+
+      {c.canSign && !item.signed_at && (
+        <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-3">
+          <p className="mb-2 text-sm text-amber-900">
+            Sign to read and accept this {nameLow}.
+          </p>
+          <SignForm
+            pending={pending}
+            submitLabel={`I have read this ${nameLow} and I accept it`}
+            onSign={({ name, signatureDataUrl }) =>
+              run(() => signOwnContract(item.id, name, signatureDataUrl))
+            }
+          />
+        </div>
+      )}
+
+      {c.canManage && item.signed_at && !item.countersigned_at && (
+        <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+          <p className="mb-2 text-sm text-slate-700">Countersign this {nameLow}.</p>
+          <SignForm
+            pending={pending}
+            submitLabel="Countersign"
+            onSign={({ name, signatureDataUrl }) =>
+              run(() => countersignContract(item.id, name, signatureDataUrl))
+            }
+          />
+        </div>
+      )}
+
+      {item.signed_at && (
+        <div className="mt-2">
+          {item.signed_copy_document_id ? (
+            <iframe
+              src={`/api/documents/${item.signed_copy_document_id}?inline=1`}
+              className="h-80 w-full rounded-md border border-slate-200"
+              title={`Signed ${nameLow} preview`}
+            />
+          ) : (
+            <p className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
+              Signed copy being prepared - refresh in a moment.
+              {c.canManage && (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => run(() => regenerateSignedCopy(item.id))}
+                  className="ml-2 text-slate-700 underline hover:text-slate-900"
+                >
+                  Try again
+                </button>
+              )}
+            </p>
+          )}
+        </div>
+      )}
+
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+        {item.signed_copy_document_id ? (
+          <a
+            href={`/api/documents/${item.signed_copy_document_id}`}
+            className="font-medium text-slate-900 underline hover:text-slate-700"
+          >
+            Download signed {nameLow}
+          </a>
+        ) : null}
+        {item.document_id ? (
+          <a
+            href={`/api/documents/${item.document_id}`}
+            className="text-slate-700 underline hover:text-slate-900"
+          >
+            {item.signed_copy_document_id ? "Original as uploaded" : `Download ${nameLow}`}
+          </a>
+        ) : (
+          <span className="text-amber-700">No document on file</span>
+        )}
+        {!isOther && !item.signed_copy_document_id && (
+          <ReportDownloadButton
+            href={`/reports/contract?contract=${item.id}`}
+            label="Print signature summary (PDF)"
+            className="text-slate-700 underline hover:text-slate-900"
+          />
+        )}
+        {c.canManage && isOther && execution === "executed" && (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => run(() => archiveAgreement(item.id))}
+            className="text-xs text-slate-500 underline hover:text-slate-800"
+          >
+            Move to archive
+          </button>
+        )}
+        {c.canManage && (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => run(() => deleteContract(item.id))}
+            className="text-xs text-slate-400 underline hover:text-slate-700"
+          >
+            Remove
+          </button>
+        )}
+      </div>
+      {error && <p className="mt-1 text-sm text-red-600">{error}</p>}
+    </div>
+  );
+}
+
+// An entry in the Archived list: read-only, for the staff member and for
+// admins and HR managers alike. Shows the fully signed copy when there is one.
+function ArchivedItem({
+  item,
+  kind,
+  timezone,
+  canManage,
+}: {
+  item: ContractRow;
+  kind: ContractKind;
+  timezone: string;
+  canManage: boolean;
+}) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const isOther = kind === "other";
+  const state = executionState(item);
+
+  const status = item.signed_on_paper
+    ? "Signed on paper"
+    : state === "executed"
+      ? `Signed by both parties${item.countersigned_at ? ` · ${fmtDateTime(item.countersigned_at, timezone)}` : ""}`
+      : state === "awaiting_countersign"
+        ? "Replaced before countersigning"
+        : "Replaced before signing";
+
+  const label = isOther
+    ? `${item.title} · ${fmtDate(item.start_date)}`
+    : `${fmtDate(item.start_date)} – ${item.period_type === "fixed" ? fmtDate(item.expiry_date) : "no fixed period"}`;
+
+  return (
+    <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5">
+      <span className="min-w-0 text-slate-700">
+        {label}
+        <span className="ml-2 text-xs text-slate-400">{status}</span>
+      </span>
+      <span className="flex items-center gap-3">
+        {item.signed_copy_document_id && (
+          <a
+            href={`/api/documents/${item.signed_copy_document_id}`}
+            className="text-slate-700 underline hover:text-slate-900"
+          >
+            Signed copy
+          </a>
+        )}
+        {item.document_id && (
+          <a
+            href={`/api/documents/${item.document_id}`}
+            className="text-slate-500 underline hover:text-slate-800"
+          >
+            {item.signed_on_paper ? "Scanned copy" : "Original"}
+          </a>
+        )}
+        {canManage && item.signed_on_paper && (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() =>
+              start(async () => {
+                setError(null);
+                const r = await deleteContract(item.id);
+                if (r.ok) router.refresh();
+                else setError(r.error);
+              })
+            }
+            className="text-xs text-slate-400 underline hover:text-slate-700"
+          >
+            Remove
+          </button>
+        )}
+      </span>
+      {error && <span className="basis-full text-sm text-red-600">{error}</span>}
+    </li>
+  );
+}
+
 export function ContractPanel({
   profileId,
   contracts,
@@ -47,11 +329,17 @@ export function ContractPanel({
   timezone,
   paused = false,
   pausedDaysBanked = 0,
+  kind = "contract",
 }: {
+  // "other" renders "Other countersigned agreements" (IFA and so on, migrations
+  // 0097/0098): the same upload, sign, countersign and signed-copy flow as a
+  // contract, but several can be active at once, each with its own title, and
+  // none has a period, expiry or renewal.
+  kind?: ContractKind;
   profileId: string;
   contracts: ContractRow[];
   canManage: boolean;
-  // The contract owner viewing their own record (the onboarding page) can sign.
+  // The owner viewing their own record (the onboarding page) can sign.
   canSign?: boolean;
   timezone: string;
   // Step 44 pause/leave - this person's own clock, frozen either way.
@@ -59,28 +347,26 @@ export function ContractPanel({
   pausedDaysBanked?: number;
 }) {
   const router = useRouter();
+  const isOther = kind === "other";
+  const nameLow = isOther ? "agreement" : "contract";
   const [showForm, setShowForm] = useState(false);
-  const [periodType, setPeriodType] = useState<"fixed" | "no_fixed_period">(
-    "fixed",
-  );
+  const [periodType, setPeriodType] = useState<"fixed" | "no_fixed_period">("fixed");
+  const [paper, setPaper] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
-  const active = contracts.find((c) => !c.superseded_at) ?? null;
-  const history = contracts.filter((c) => c.superseded_at);
-  const execution = active ? executionState(active) : null;
-  const contractDue = active ? contractDueDate(active.created_at, pausedDaysBanked) : null;
-  const signOverdue =
-    active && !active.signed_at && !paused && contractDue
-      ? isOverdue(contractDue)
-      : false;
+  const actives = contracts.filter((c) => !c.superseded_at);
+  const archived = contracts
+    .filter((c) => c.superseded_at)
+    .sort((a, b) => b.start_date.localeCompare(a.start_date));
 
   const onSubmit = (form: HTMLFormElement) => {
     start(async () => {
       setError(null);
-      const r = await uploadContract(profileId, new FormData(form));
+      const r = await uploadContract(profileId, new FormData(form), kind);
       if (r.ok) {
         setShowForm(false);
+        setPaper(false);
         form.reset();
         router.refresh();
       } else {
@@ -89,230 +375,29 @@ export function ContractPanel({
     });
   };
 
-  const onDelete = (id: string) => {
-    start(async () => {
-      setError(null);
-      const r = await deleteContract(id);
-      if (r.ok) router.refresh();
-      else setError(r.error);
-    });
-  };
-
-  const onSign = (id: string, name: string, signatureDataUrl: string) => {
-    start(async () => {
-      setError(null);
-      const r = await signOwnContract(id, name, signatureDataUrl);
-      if (r.ok) router.refresh();
-      else setError(r.error);
-    });
-  };
-
-  const onCountersign = (id: string, name: string, signatureDataUrl: string) => {
-    start(async () => {
-      setError(null);
-      const r = await countersignContract(id, name, signatureDataUrl);
-      if (r.ok) router.refresh();
-      else setError(r.error);
-    });
-  };
-
-  const onRegenerate = (id: string) => {
-    start(async () => {
-      setError(null);
-      const r = await regenerateSignedCopy(id);
-      if (r.ok) router.refresh();
-      else setError(r.error);
-    });
-  };
+  const common: Common = { kind, canManage, canSign, timezone, paused, pausedDaysBanked };
 
   return (
     <div className="mt-2 space-y-3 rounded-lg border border-slate-200 bg-white p-4">
-      {active ? (
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-medium text-slate-800">
-              {active.period_type === "fixed"
-                ? "Fixed period"
-                : "No fixed period"}
-            </span>
-            <RenewalBadge contract={active} />
-          </div>
-          <dl className="mt-1 grid grid-cols-2 gap-x-6 gap-y-0.5 text-sm">
-            <dt className="text-slate-500">Start date</dt>
-            <dd className="text-slate-800">{fmtDate(active.start_date)}</dd>
-            {active.period_type === "fixed" && (
-              <>
-                <dt className="text-slate-500">Length</dt>
-                <dd className="text-slate-800">
-                  {active.duration_months} months
-                </dd>
-                <dt className="text-slate-500">Expiry</dt>
-                <dd className="text-slate-800">{fmtDate(active.expiry_date)}</dd>
-              </>
-            )}
-            {active.notes && (
-              <>
-                <dt className="text-slate-500">Notes</dt>
-                <dd className="text-slate-800">{active.notes}</dd>
-              </>
-            )}
-            {(
-              <>
-                <dt className="text-slate-500">Signed by staff member</dt>
-                <dd className={active.signed_at ? "text-slate-800" : signOverdue ? "font-medium text-red-700" : "text-slate-800"}>
-                  {active.signed_at
-                    ? `${active.signed_name ?? "Yes"} · ${fmtDateTime(active.signed_at, timezone)}`
-                    : paused
-                      ? "Not signed yet · Paused"
-                      : `Not signed yet · ${dueSignoffPhrase(contractDue as Date)}`}
-                </dd>
-                <dt className="text-slate-500">Countersigned</dt>
-                <dd className="text-slate-800">
-                  {active.countersigned_at
-                    ? `${active.countersigned_name ?? "Yes"} · ${fmtDateTime(active.countersigned_at, timezone)}`
-                    : "Not yet"}
-                </dd>
-              </>
-            )}
-          </dl>
-
-          {execution === "executed" && (
-            <p className="mt-2 rounded-md border border-green-200 bg-green-50 p-2.5 text-sm text-green-800">
-              Fully executed - signed by both parties.
-            </p>
-          )}
-
-          {!active.signed_at && active.document_id && (
-            <iframe
-              src={`/api/documents/${active.document_id}?inline=1`}
-              className="mt-2 h-80 w-full rounded-md border border-slate-200"
-              title="Contract preview"
-            />
-          )}
-
-          {canSign && !active.signed_at && (
-            <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-3">
-              <p className="mb-2 text-sm text-amber-900">
-                Sign to read and accept this contract.
-              </p>
-              <SignForm
-                pending={pending}
-                submitLabel="I have read this contract and I accept it"
-                onSign={({ name, signatureDataUrl }) => onSign(active.id, name, signatureDataUrl)}
-              />
-            </div>
-          )}
-
-          {canManage &&
-            active.signed_at &&
-            !active.countersigned_at && (
-              <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-3">
-                <p className="mb-2 text-sm text-slate-700">
-                  Countersign this contract.
-                </p>
-                <SignForm
-                  pending={pending}
-                  submitLabel="Countersign"
-                  onSign={({ name, signatureDataUrl }) => onCountersign(active.id, name, signatureDataUrl)}
-                />
-              </div>
-            )}
-
-          {active.signed_at && (
-            <div className="mt-2">
-              {active.signed_copy_document_id ? (
-                <iframe
-                  src={`/api/documents/${active.signed_copy_document_id}?inline=1`}
-                  className="h-80 w-full rounded-md border border-slate-200"
-                  title="Signed contract preview"
-                />
-              ) : (
-                <p className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
-                  Signed copy being prepared - refresh in a moment.
-                  {canManage && (
-                    <button
-                      type="button"
-                      disabled={pending}
-                      onClick={() => onRegenerate(active.id)}
-                      className="ml-2 text-slate-700 underline hover:text-slate-900"
-                    >
-                      Try again
-                    </button>
-                  )}
-                </p>
-              )}
-            </div>
-          )}
-
-          <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
-            {active.signed_copy_document_id ? (
-              <a
-                href={`/api/documents/${active.signed_copy_document_id}`}
-                className="font-medium text-slate-900 underline hover:text-slate-700"
-              >
-                Download signed contract
-              </a>
-            ) : null}
-            {active.document_id ? (
-              <a
-                href={`/api/documents/${active.document_id}`}
-                className="text-slate-700 underline hover:text-slate-900"
-              >
-                {active.signed_copy_document_id ? "Original as uploaded" : "Download contract"}
-              </a>
-            ) : (
-              <span className="text-amber-700">No document on file</span>
-            )}
-            {!active.signed_copy_document_id && (
-              <ReportDownloadButton
-                href={`/reports/contract?contract=${active.id}`}
-                label="Print signature summary (PDF)"
-                className="text-slate-700 underline hover:text-slate-900"
-              />
-            )}
-            {canManage && (
-              <button
-                type="button"
-                disabled={pending}
-                onClick={() => onDelete(active.id)}
-                className="text-xs text-slate-400 underline hover:text-slate-700"
-              >
-                Remove
-              </button>
-            )}
-          </div>
-        </div>
-      ) : (
-        <p className="text-sm text-slate-500">No contract on file.</p>
+      {actives.length === 0 && (
+        <p className="text-sm text-slate-500">
+          {isOther ? "No agreements awaiting signature or on file." : "No contract on file."}
+        </p>
       )}
+      {actives.map((item, i) => (
+        <div key={item.id} className={i > 0 ? "border-t border-slate-100 pt-3" : undefined}>
+          <ActiveItem item={item} {...common} />
+        </div>
+      ))}
 
-      {history.length > 0 && (
-        <details className="text-sm">
+      {archived.length > 0 && (
+        <details className="border-t border-slate-100 pt-3 text-sm">
           <summary className="cursor-pointer text-slate-500">
-            Earlier contracts ({history.length})
+            Archived {isOther ? "agreements" : "contracts"} ({archived.length})
           </summary>
-          <ul className="mt-2 space-y-1">
-            {history.map((c) => (
-              <li
-                key={c.id}
-                className="flex flex-wrap items-baseline justify-between gap-x-3 text-slate-600"
-              >
-                <span>
-                  {fmtDate(c.start_date)}
-                  {" – "}
-                  {c.period_type === "fixed"
-                    ? fmtDate(c.expiry_date)
-                    : "no fixed period"}
-                </span>
-                {c.document_id && (
-                  <a
-                    href={`/api/documents/${c.document_id}`}
-                    className="text-slate-500 underline hover:text-slate-800"
-                  >
-                    Download
-                  </a>
-                )}
-              </li>
+          <ul className="mt-2 divide-y divide-slate-100">
+            {archived.map((c) => (
+              <ArchivedItem key={c.id} item={c} kind={kind} timezone={timezone} canManage={canManage} />
             ))}
           </ul>
         </details>
@@ -324,7 +409,7 @@ export function ContractPanel({
           onClick={() => setShowForm(true)}
           className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
         >
-          {active ? "Replace contract" : "Upload contract"}
+          {isOther ? "Add agreement" : actives.length > 0 ? "Replace contract" : "Upload contract"}
         </button>
       )}
 
@@ -336,14 +421,36 @@ export function ContractPanel({
           }}
           className="space-y-3 border-t border-slate-100 pt-3 text-sm"
         >
-          {active && (
+          {!isOther && actives.length > 0 && (
             <p className="text-xs text-slate-500">
               Uploading a new contract keeps the current one as history and makes
               this the active period.
             </p>
           )}
+          {isOther && (
+            <>
+              <p className="text-xs text-slate-500">
+                The staff member signs it in Vericlever, then it needs
+                countersigning. Tick the box below instead to file a copy that
+                was already signed on paper.
+              </p>
+              <label className="block">
+                <span className="text-slate-600">Name of agreement</span>
+                <input
+                  type="text"
+                  name="title"
+                  required
+                  maxLength={120}
+                  placeholder="e.g. IFA 2026"
+                  className="mt-1 block w-full rounded-md border border-slate-300 px-2 py-1"
+                />
+              </label>
+            </>
+          )}
           <label className="block">
-            <span className="text-slate-600">Executed contract document</span>
+            <span className="text-slate-600">
+              {isOther ? "Agreement document" : "Executed contract document"}
+            </span>
             <input
               type="file"
               name="file"
@@ -354,7 +461,7 @@ export function ContractPanel({
             <span className="mt-1 block text-xs text-slate-400">{PDF_ONLY_STATEMENT}</span>
           </label>
           <label className="block">
-            <span className="text-slate-600">Start date</span>
+            <span className="text-slate-600">{isOther ? "Date of agreement" : "Start date"}</span>
             <input
               type="date"
               name="start_date"
@@ -362,32 +469,52 @@ export function ContractPanel({
               className="mt-1 block rounded-md border border-slate-300 px-2 py-1"
             />
           </label>
-          <fieldset>
-            <span className="text-slate-600">Contract period</span>
-            <div className="mt-1 flex gap-4">
-              <label className="flex items-center gap-1.5">
-                <input
-                  type="radio"
-                  name="period_type"
-                  value="fixed"
-                  checked={periodType === "fixed"}
-                  onChange={() => setPeriodType("fixed")}
-                />
-                Fixed period
-              </label>
-              <label className="flex items-center gap-1.5">
-                <input
-                  type="radio"
-                  name="period_type"
-                  value="no_fixed_period"
-                  checked={periodType === "no_fixed_period"}
-                  onChange={() => setPeriodType("no_fixed_period")}
-                />
-                No fixed period
-              </label>
-            </div>
-          </fieldset>
-          {periodType === "fixed" && (
+          {isOther && (
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                name="signed_on_paper"
+                checked={paper}
+                onChange={(e) => setPaper(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span className="text-slate-600">
+                Already signed on paper - file as an archived copy
+                <span className="block text-xs text-slate-400">
+                  Goes straight to Archived. Nobody is asked to sign it, and the
+                  staff member can still see it.
+                </span>
+              </span>
+            </label>
+          )}
+          {!isOther && (
+            <fieldset>
+              <span className="text-slate-600">Contract period</span>
+              <div className="mt-1 flex gap-4">
+                <label className="flex items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="period_type"
+                    value="fixed"
+                    checked={periodType === "fixed"}
+                    onChange={() => setPeriodType("fixed")}
+                  />
+                  Fixed period
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="period_type"
+                    value="no_fixed_period"
+                    checked={periodType === "no_fixed_period"}
+                    onChange={() => setPeriodType("no_fixed_period")}
+                  />
+                  No fixed period
+                </label>
+              </div>
+            </fieldset>
+          )}
+          {!isOther && periodType === "fixed" && (
             <label className="block">
               <span className="text-slate-600">Length in months</span>
               <input
@@ -417,12 +544,13 @@ export function ContractPanel({
               disabled={pending}
               className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:bg-slate-300"
             >
-              {pending ? "Saving…" : "Save contract"}
+              {pending ? "Saving…" : paper ? "Save to archive" : `Save ${nameLow}`}
             </button>
             <button
               type="button"
               onClick={() => {
                 setShowForm(false);
+                setPaper(false);
                 setError(null);
               }}
               className="text-xs text-slate-500 underline"

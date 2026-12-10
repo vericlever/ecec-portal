@@ -107,7 +107,7 @@ export async function generateContractSignedCopy(
   const { data: contract, error } = await supabase
     .from("contracts")
     .select(
-      `id, organisation_id, profile_id, document_id, signed_at, signed_name, signed_content_hash,
+      `id, kind, title, organisation_id, profile_id, document_id, signed_at, signed_name, signed_content_hash,
        signed_signature_document_id, countersigned_at, countersigned_name, countersigned_signature_document_id,
        requires_countersign, signed_copy_document_id, start_date, period_type, duration_months, expiry_date`,
     )
@@ -136,8 +136,11 @@ export async function generateContractSignedCopy(
     signerImage(supabase, contract.countersigned_signature_document_id),
   ]);
 
-  const documentDetails =
-    contract.period_type === "fixed"
+  const isOther = contract.kind === "other";
+  const docTitle = isOther ? contract.title?.trim() || "Agreement" : "Employment contract";
+  const documentDetails = isOther
+    ? [`Date of agreement: ${contract.start_date}`]
+    : contract.period_type === "fixed"
       ? [
           `Start date: ${contract.start_date}`,
           `Period: fixed, ${contract.duration_months} months`,
@@ -178,7 +181,7 @@ export async function generateContractSignedCopy(
   const { bytes, hash } = await buildSignedCopy({
     originalBytes,
     expectedHash: contract.signed_content_hash,
-    title: "Employment contract",
+    title: docTitle,
     employerLegalName,
     employeeName,
     documentDetails,
@@ -191,7 +194,7 @@ export async function generateContractSignedCopy(
     organisationId: contract.organisation_id,
     ownerType: "signed_copy",
     ownerId: contract.id,
-    fileName: `Signed contract - ${employeeName}.pdf`,
+    fileName: `${isOther ? `Signed ${docTitle}` : "Signed contract"} - ${employeeName}.pdf`,
     mimeType: "application/pdf",
     bytes,
     uploadedBy: contract.profile_id,

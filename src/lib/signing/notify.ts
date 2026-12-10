@@ -12,6 +12,17 @@ function siteUrl(): string {
   return (process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.vericlever.site").replace(/\/+$/, "");
 }
 
+// Wording for the document being signed: an employment contract, or another
+// countersigned agreement with its own title (migrations 0097, 0098).
+function docNoun(
+  kind: string | null | undefined,
+  title: string | null | undefined,
+): { full: string; short: string } {
+  return kind === "other"
+    ? { full: title?.trim() || "agreement", short: title?.trim() || "agreement" }
+    : { full: "employment contract", short: "contract" };
+}
+
 async function fetchSignedCopyForEmail(
   documentId: string,
 ): Promise<{ bytes: Uint8Array; fileName: string } | null> {
@@ -33,7 +44,7 @@ async function fetchSignedCopyForEmail(
 export async function notifyContractSigned(supabase: ServerClient, contractId: string): Promise<void> {
   const { data: contract } = await supabase
     .from("contracts")
-    .select("organisation_id, profile_id, requires_countersign, signed_copy_document_id")
+    .select("kind, title, organisation_id, profile_id, requires_countersign, signed_copy_document_id")
     .eq("id", contractId)
     .maybeSingle();
   if (!contract || !contract.signed_copy_document_id) return;
@@ -56,11 +67,12 @@ export async function notifyContractSigned(supabase: ServerClient, contractId: s
   if (!suppressed.suppressed) {
     const link = `${siteUrl()}/onboarding`;
     const copy = await fetchSignedCopyForEmail(contract.signed_copy_document_id);
-    const subject = `Your ${orgName} employment contract - signed`;
+    const noun = docNoun(contract.kind, contract.title);
+    const subject = `Your ${orgName} ${noun.full} - signed`;
     const text = contract.requires_countersign
-      ? `Hi ${profile.full_name},\n\nYour signed contract is attached (or available at ${link} if this email arrived without it). It's now awaiting your employer's countersignature - we'll email you again once that's done.`
-      : `Hi ${profile.full_name},\n\nYour signed contract is attached (or available at ${link} if this email arrived without it).`;
-    const html = `<p>Hi ${esc(profile.full_name)},</p><p>Your signed contract is attached${copy ? "" : ` (<a href="${esc(link)}">view it in the portal</a> - it was too large to attach)`}.${contract.requires_countersign ? " It's now awaiting your employer's countersignature - we'll email you again once that's done." : ""}</p>`;
+      ? `Hi ${profile.full_name},\n\nYour signed ${noun.short} is attached (or available at ${link} if this email arrived without it). It's now awaiting your employer's countersignature - we'll email you again once that's done.`
+      : `Hi ${profile.full_name},\n\nYour signed ${noun.short} is attached (or available at ${link} if this email arrived without it).`;
+    const html = `<p>Hi ${esc(profile.full_name)},</p><p>Your signed ${noun.short} is attached${copy ? "" : ` (<a href="${esc(link)}">view it in the portal</a> - it was too large to attach)`}.${contract.requires_countersign ? " It's now awaiting your employer's countersignature - we'll email you again once that's done." : ""}</p>`;
 
     const result = await sendEmail({
       to: profile.email,
@@ -83,7 +95,7 @@ export async function notifyContractSigned(supabase: ServerClient, contractId: s
   }
 
   if (contract.requires_countersign) {
-    await notifyCountersignersNeeded(supabase, contractId, contract.organisation_id, profile.full_name);
+    await notifyCountersignersNeeded(supabase, contractId, contract.organisation_id, profile.full_name, contract.kind, contract.title);
   }
 }
 
@@ -92,7 +104,10 @@ async function notifyCountersignersNeeded(
   contractId: string,
   organisationId: string,
   employeeName: string,
+  kind: string | null | undefined,
+  title: string | null | undefined,
 ): Promise<void> {
+  const noun = docNoun(kind, title);
   const admin = createAdminClient();
   const { data: countersigners } = await admin
     .from("profiles")
@@ -104,9 +119,9 @@ async function notifyCountersignersNeeded(
   for (const person of countersigners ?? []) {
     const suppressed = await isEmailSuppressed(person.id);
     if (suppressed.suppressed) continue;
-    const subject = `${employeeName}'s contract needs countersigning`;
-    const text = `Hi ${person.full_name},\n\n${employeeName} has signed their employment contract. It needs a countersignature - review it here: ${link}`;
-    const html = `<p>Hi ${esc(person.full_name)},</p><p>${esc(employeeName)} has signed their employment contract. It needs a countersignature - <a href="${esc(link)}">review it here</a>.</p>`;
+    const subject = `${employeeName}'s ${noun.short} needs countersigning`;
+    const text = `Hi ${person.full_name},\n\n${employeeName} has signed their ${noun.full}. It needs a countersignature - review it here: ${link}`;
+    const html = `<p>Hi ${esc(person.full_name)},</p><p>${esc(employeeName)} has signed their ${noun.full}. It needs a countersignature - <a href="${esc(link)}">review it here</a>.</p>`;
     const result = await sendEmail({ to: person.email, subject, html, text });
     await logNotification({
       organisationId,
@@ -126,7 +141,7 @@ async function notifyCountersignersNeeded(
 export async function notifyContractCountersigned(supabase: ServerClient, contractId: string): Promise<void> {
   const { data: contract } = await supabase
     .from("contracts")
-    .select("organisation_id, profile_id, signed_copy_document_id")
+    .select("kind, title, organisation_id, profile_id, signed_copy_document_id")
     .eq("id", contractId)
     .maybeSingle();
   if (!contract || !contract.signed_copy_document_id) return;
@@ -143,9 +158,10 @@ export async function notifyContractCountersigned(supabase: ServerClient, contra
 
   const link = `${siteUrl()}/onboarding`;
   const copy = await fetchSignedCopyForEmail(contract.signed_copy_document_id);
-  const subject = "Your employment contract is fully signed";
-  const text = `Hi ${profile.full_name},\n\nYour employment contract has now been countersigned and is fully executed. The fully signed copy is attached (or available at ${link} if this email arrived without it).`;
-  const html = `<p>Hi ${esc(profile.full_name)},</p><p>Your employment contract has now been countersigned and is fully executed. The fully signed copy is attached${copy ? "" : ` (<a href="${esc(link)}">view it in the portal</a> - it was too large to attach)`}.</p>`;
+  const noun = docNoun(contract.kind, contract.title);
+  const subject = `Your ${noun.full} is fully signed`;
+  const text = `Hi ${profile.full_name},\n\nYour ${noun.full} has now been countersigned and is fully executed. The fully signed copy is attached (or available at ${link} if this email arrived without it).`;
+  const html = `<p>Hi ${esc(profile.full_name)},</p><p>Your ${noun.full} has now been countersigned and is fully executed. The fully signed copy is attached${copy ? "" : ` (<a href="${esc(link)}">view it in the portal</a> - it was too large to attach)`}.</p>`;
 
   const result = await sendEmail({
     to: profile.email,

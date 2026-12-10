@@ -27,7 +27,7 @@ async function ContractsSection() {
   const { data: contracts } = await supabase
     .from("contracts")
     .select(
-      "id, profile_id, requires_countersign, signed_at, countersigned_at, superseded_at, start_date",
+      "id, kind, title, profile_id, requires_countersign, signed_at, countersigned_at, superseded_at, start_date",
     )
     .is("superseded_at", null)
     .order("start_date", { ascending: false });
@@ -46,15 +46,16 @@ async function ContractsSection() {
   return (
     <section className="mb-8">
       <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-        Contracts
+        Contracts and other agreements
       </h2>
       <p className="mt-1 max-w-prose text-xs text-slate-500">
-        Every active employment contract you have reach over. Upload or sign
-        stays on each person&apos;s own staff record.
+        Every active employment contract and other countersigned agreement
+        (IFA and so on) you have reach over. Upload or sign stays on each person&apos;s
+        own staff record.
       </p>
       <ul className="mt-2 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
         {rows.length === 0 && (
-          <li className="px-4 py-3 text-sm text-slate-500">No contracts to show.</li>
+          <li className="px-4 py-3 text-sm text-slate-500">No contracts or agreements to show.</li>
         )}
         {rows.map((c) => {
           const state = executionState(c);
@@ -64,7 +65,12 @@ async function ContractsSection() {
                 href={`/admin/verification#${c.profile_id}`}
                 className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50"
               >
-                <span className="text-sm font-medium">{nameFor.get(c.profile_id) ?? "Staff member"}</span>
+                <span className="text-sm font-medium">
+                  {nameFor.get(c.profile_id) ?? "Staff member"}
+                  <span className="ml-2 font-normal text-slate-400">
+                    {c.kind === "other" ? c.title : "Contract"}
+                  </span>
+                </span>
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${EXECUTION_TONE[state]}`}>
                   {EXECUTION_LABEL[state]}
                 </span>

@@ -6,7 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getProfile, isHrManager, isAdmin, isManager, reachesService } from "@/lib/auth";
 import { type AccessTier, ASSIGNABLE_TIERS } from "@/lib/roles";
 import { storeDocument, deleteDocument, documentSha256 } from "@/lib/documents/store";
-import { calcExpiry } from "@/lib/contracts";
+import { calcExpiry, type ContractKind } from "@/lib/contracts";
 import { generatePasswordResetLink } from "@/lib/invite";
 import { emailEnabled, sendPasswordReset } from "@/lib/email";
 import { isEmailSuppressed, logNotification } from "@/lib/notifications";
@@ -167,21 +167,45 @@ async function canManageContractFor(
   return { ok: true, me, organisationId: me.organisation_id as string };
 }
 
+// Uploads an employment contract, or (kind "other") any other countersigned
+// agreement such as an IFA. Both go through the same signing flow; an "other"
+// agreement has a title instead of a period, is stored as no_fixed_period with
+// start_date as the date of the agreement, and may be an archive-only copy of a
+// document already signed on paper (migrations 0097, 0098).
 export async function uploadContract(
   profileId: string,
   formData: FormData,
+  kind: ContractKind = "contract",
 ): Promise<Result> {
   const gate = await canManageContractFor(profileId);
   if (!gate.ok) return gate;
 
+  if (kind !== "contract" && kind !== "other") {
+    return { ok: false, error: "Unknown document type." };
+  }
+  const isOther = kind === "other";
+  const title = isOther ? String(formData.get("title") ?? "").trim() : null;
+  if (isOther && !title) {
+    return { ok: false, error: "Enter the name of the agreement, for example IFA 2026." };
+  }
+  // Paper-signed archive copy: stored already retired, never asks anyone to sign.
+  const signedOnPaper = isOther && formData.get("signed_on_paper") === "on";
   const file = formData.get("file");
   if (!(file instanceof File) || file.size === 0) {
-    return { ok: false, error: "Choose the executed contract document." };
+    return {
+      ok: false,
+      error: isOther ? "Choose the agreement document." : "Choose the executed contract document.",
+    };
   }
   const startDate = String(formData.get("start_date") ?? "").trim();
-  if (!startDate) return { ok: false, error: "Enter the contract start date." };
+  if (!startDate) {
+    return {
+      ok: false,
+      error: isOther ? "Enter the date of the agreement." : "Enter the contract start date.",
+    };
+  }
 
-  const periodType = String(formData.get("period_type") ?? "");
+  const periodType = isOther ? "no_fixed_period" : String(formData.get("period_type") ?? "");
   if (periodType !== "fixed" && periodType !== "no_fixed_period") {
     return { ok: false, error: "Choose the contract period type." };
   }
@@ -215,6 +239,10 @@ export async function uploadContract(
     .insert({
       organisation_id: gate.organisationId,
       profile_id: profileId,
+      kind,
+      title,
+      signed_on_paper: signedOnPaper,
+      superseded_at: signedOnPaper ? new Date().toISOString() : null,
       start_date: startDate,
       period_type: periodType,
       duration_months: durationMonths,
@@ -251,6 +279,8 @@ export async function uploadContract(
 
   revalidatePath("/admin/staff", "layout");
   revalidatePath("/admin");
+  revalidatePath("/onboarding");
+  revalidatePath("/agreements");
   return { ok: true };
 }
 
@@ -314,7 +344,9 @@ export async function signOwnContract(
   }
 
   revalidatePath("/onboarding");
+  revalidatePath("/agreements");
   revalidatePath("/admin/staff", "layout");
+  revalidatePath("/admin/verification");
   return { ok: true };
 }
 
@@ -390,6 +422,9 @@ export async function countersignContract(
 
   revalidatePath("/admin/staff", "layout");
   revalidatePath("/admin");
+  revalidatePath("/admin/verification");
+  revalidatePath("/onboarding");
+  revalidatePath("/agreements");
   return { ok: true };
 }
 
@@ -427,7 +462,7 @@ export async function deleteContract(contractId: string): Promise<Result> {
   const { data: contract } = await supabase
     .from("contracts")
     .select(
-      "id, profile_id, organisation_id, document_id, signed_signature_document_id, countersigned_signature_document_id, signed_copy_document_id",
+      "id, kind, profile_id, organisation_id, document_id, signed_signature_document_id, countersigned_signature_document_id, signed_copy_document_id",
     )
     .eq("id", contractId)
     .maybeSingle();
@@ -449,15 +484,17 @@ export async function deleteContract(contractId: string): Promise<Result> {
   for (const id of docIds) await deleteDocument(id);
   await supabase.from("contracts").delete().eq("id", contractId);
 
-  // Restore the most recent remaining period as the active one, so a mistaken
-  // upload can be undone cleanly.
+  // Restore the most recent remaining employment contract as the active one,
+  // so a mistaken upload can be undone cleanly. Other agreements coexist and
+  // never supersede each other, so removing one restores nothing.
   const { data: remaining } = await supabase
     .from("contracts")
     .select("id")
     .eq("profile_id", contract.profile_id)
+    .eq("kind", "contract")
     .order("created_at", { ascending: false })
     .limit(1);
-  if (remaining && remaining.length > 0) {
+  if (contract.kind === "contract" && remaining && remaining.length > 0) {
     await supabase
       .from("contracts")
       .update({ superseded_at: null })
@@ -466,6 +503,39 @@ export async function deleteContract(contractId: string): Promise<Result> {
 
   revalidatePath("/admin/staff", "layout");
   revalidatePath("/admin");
+  return { ok: true };
+}
+
+// Retire an "other" agreement (for example last year's IFA once this year's is
+// executed) into the Archived list. Nothing is deleted: the signed copy stays
+// visible to the staff member and to admins and HR managers. Employment
+// contracts retire themselves when a new one is uploaded.
+export async function archiveAgreement(contractId: string): Promise<Result> {
+  const supabase = createClient();
+  const { data: row } = await supabase
+    .from("contracts")
+    .select("id, kind, profile_id, signed_at, countersigned_at, superseded_at")
+    .eq("id", contractId)
+    .maybeSingle();
+  if (!row || row.kind !== "other") return { ok: false, error: "Agreement not found." };
+  const gate = await canManageContractFor(row.profile_id);
+  if (!gate.ok) return gate;
+  if (row.superseded_at) return { ok: true };
+  if (!row.signed_at || !row.countersigned_at) {
+    return {
+      ok: false,
+      error: "Only a fully signed agreement can be archived. Remove it instead if it was uploaded by mistake.",
+    };
+  }
+  const { error } = await supabase
+    .from("contracts")
+    .update({ superseded_at: new Date().toISOString() })
+    .eq("id", contractId);
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/admin/staff", "layout");
+  revalidatePath("/admin/verification");
+  revalidatePath("/onboarding");
+  revalidatePath("/agreements");
   return { ok: true };
 }
 

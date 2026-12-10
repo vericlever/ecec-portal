@@ -146,7 +146,7 @@ export default async function StaffRecordPage({
     supabase
       .from("contracts")
       .select(
-        "id, profile_id, start_date, period_type, duration_months, expiry_date, document_id, notes, superseded_at, signed_at, signed_name, signed_by, signed_content_hash, countersigned_at, countersigned_name, countersigned_by, countersigned_content_hash, created_at, requires_countersign, signed_signature_document_id, countersigned_signature_document_id, signed_copy_document_id, signed_copy_hash, signed_copy_generated_at",
+        "id, kind, title, signed_on_paper, profile_id, start_date, period_type, duration_months, expiry_date, document_id, notes, superseded_at, signed_at, signed_name, signed_by, signed_content_hash, countersigned_at, countersigned_name, countersigned_by, countersigned_content_hash, created_at, requires_countersign, signed_signature_document_id, countersigned_signature_document_id, signed_copy_document_id, signed_copy_hash, signed_copy_generated_at",
       )
       .eq("profile_id", params.profileId)
       .order("created_at", { ascending: false }),
@@ -157,7 +157,11 @@ export default async function StaffRecordPage({
       .order("created_at", { ascending: false }),
   ]);
   const identityDocs = (identityRows ?? []) as IdentityDoc[];
-  const contracts = (contractRows ?? []) as ContractRow[];
+  const allAgreementRows = (contractRows ?? []) as ContractRow[];
+  // Employment contracts and IFAs share one table (migration 0097) but are
+  // tracked, shown and renewed separately.
+  const contracts = allAgreementRows.filter((c) => c.kind === "contract");
+  const otherAgreements = allAgreementRows.filter((c) => c.kind === "other");
   const contract = activeContract(contracts);
   const contractRenewal = renewalState(contract);
 
@@ -460,6 +464,11 @@ export default async function StaffRecordPage({
   }
   if (contract && !contract.signed_at) {
     contractItems.push("Contract not signed by the staff member");
+  }
+  for (const a of otherAgreements) {
+    if (!a.superseded_at && !a.signed_at) {
+      contractItems.push(`${a.title ?? "Agreement"} not signed by the staff member`);
+    }
   }
 
   const unsightedDocLabels = unsightedDocs.map((d) =>
@@ -774,6 +783,21 @@ export default async function StaffRecordPage({
         <ContractPanel
           profileId={person.id}
           contracts={contracts}
+          canManage={canManageContract}
+          timezone={me.organisation_timezone}
+          paused={Boolean(person.signing_paused_at)}
+          pausedDaysBanked={person.signing_paused_days_banked as number}
+        />
+      </section>
+
+      <section className="mt-6">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Other countersigned agreements
+        </h2>
+        <ContractPanel
+          kind="other"
+          profileId={person.id}
+          contracts={otherAgreements}
           canManage={canManageContract}
           timezone={me.organisation_timezone}
           paused={Boolean(person.signing_paused_at)}

@@ -16,13 +16,15 @@ export default async function AgreementsListPage() {
     supabase
       .from("contracts")
       .select(
-        "id, profile_id, start_date, period_type, duration_months, expiry_date, document_id, notes, superseded_at, signed_at, signed_name, signed_by, signed_content_hash, countersigned_at, countersigned_name, countersigned_by, countersigned_content_hash, created_at, requires_countersign, signed_signature_document_id, countersigned_signature_document_id, signed_copy_document_id, signed_copy_hash, signed_copy_generated_at",
+        "id, kind, title, signed_on_paper, profile_id, start_date, period_type, duration_months, expiry_date, document_id, notes, superseded_at, signed_at, signed_name, signed_by, signed_content_hash, countersigned_at, countersigned_name, countersigned_by, countersigned_content_hash, created_at, requires_countersign, signed_signature_document_id, countersigned_signature_document_id, signed_copy_document_id, signed_copy_hash, signed_copy_generated_at",
       )
       .eq("profile_id", profile.id)
       .order("created_at", { ascending: false }),
   ]);
   const items = await agreementsForProfile(supabase, { id: profile.id, jobRoleIds });
-  const contracts = (contractRows ?? []) as ContractRow[];
+  const allAgreementRows = (contractRows ?? []) as ContractRow[];
+  const contracts = allAgreementRows.filter((c) => c.kind === "contract");
+  const otherAgreements = allAgreementRows.filter((c) => c.kind === "other");
 
   const outstanding = items.filter((a) => !a.signed);
 
@@ -70,7 +72,7 @@ export default async function AgreementsListPage() {
         </>
       )}
 
-      {contracts.some((c) => !c.superseded_at) && (
+      {contracts.length > 0 && (
         <section className="mt-8">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Your contract
@@ -78,6 +80,24 @@ export default async function AgreementsListPage() {
           <ContractPanel
             profileId={profile.id}
             contracts={contracts}
+            canManage={false}
+            canSign
+            timezone={profile.organisation_timezone}
+            paused={Boolean(profile.signing_paused_at)}
+            pausedDaysBanked={profile.signing_paused_days_banked}
+          />
+        </section>
+      )}
+
+      {otherAgreements.length > 0 && (
+        <section className="mt-8">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Other countersigned agreements
+          </h2>
+          <ContractPanel
+            kind="other"
+            profileId={profile.id}
+            contracts={otherAgreements}
             canManage={false}
             canSign
             timezone={profile.organisation_timezone}

@@ -4,8 +4,22 @@ type ServerClient = ReturnType<typeof createClient>;
 
 export type ContractPeriodType = "fixed" | "no_fixed_period";
 
+// "Other countersigned agreements" (IFA, training agreement and so on) share
+// the contracts table and its whole signing flow (migrations 0097, 0098). They
+// never expire, several can be active at once, and each has its own title.
+export type ContractKind = "contract" | "other";
+
+// What to call a row in emails, queue labels and reminders.
+export function documentName(kind: ContractKind | string | null | undefined, title: string | null | undefined): string {
+  return kind === "other" ? title?.trim() || "agreement" : "employment contract";
+}
+
 export type ContractRow = {
   id: string;
+  kind: ContractKind;
+  title: string | null;
+  // Archive-only record of a paper-signed document (always superseded).
+  signed_on_paper: boolean;
   profile_id: string;
   start_date: string;
   period_type: ContractPeriodType;
@@ -114,6 +128,7 @@ export async function contractAlerts(
       "id, profile_id, start_date, period_type, duration_months, expiry_date, document_id, notes, superseded_at, signed_at, signed_name, signed_by, signed_content_hash, countersigned_at, countersigned_name, countersigned_by, countersigned_content_hash, created_at",
     )
     .is("superseded_at", null)
+    .eq("kind", "contract")
     .eq("period_type", "fixed");
 
   const alerts: ContractAlert[] = [];

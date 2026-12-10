@@ -41,7 +41,7 @@ function ItemRow({ item, canAct }: { item: VerificationItem; canAct: boolean }) 
               href={`/api/documents/${item.documentId}`}
               className="shrink-0 text-xs text-slate-500 underline hover:text-slate-800"
             >
-              View contract
+              View document
             </a>
           )}
         </div>
@@ -63,7 +63,7 @@ function ItemRow({ item, canAct }: { item: VerificationItem; canAct: boolean }) 
             href={`/api/documents/${item.documentId}`}
             className="shrink-0 text-xs text-slate-500 underline hover:text-slate-800"
           >
-            View contract
+            View document
           </a>
         )}
       </div>

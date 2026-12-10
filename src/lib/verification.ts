@@ -93,7 +93,7 @@ export async function verificationGroups(
     supabase
       .from("contracts")
       .select(
-        "id, profile_id, requires_countersign, signed_at, countersigned_at, superseded_at, created_at, document_id, signed_copy_document_id",
+        "id, kind, title, profile_id, requires_countersign, signed_at, countersigned_at, superseded_at, created_at, document_id, signed_copy_document_id",
       )
       .is("superseded_at", null),
   ]);
@@ -133,11 +133,13 @@ export async function verificationGroups(
     // on it) once it exists - the document a countersigner should actually be
     // reviewing - falling back to the as-uploaded original if it doesn't yet.
     const documentId = contract.signed_copy_document_id ?? contract.document_id;
+    // Other agreements go through the same two signatures (migrations 0097, 0098).
+    const docName = contract.kind === "other" ? contract.title || "Agreement" : "Employment contract";
     if (state === "awaiting_countersign") {
       push(contract.profile_id, {
         kind: "contract_countersign",
         contractId: contract.id,
-        label: "Employment contract — awaiting countersignature",
+        label: `${docName} — awaiting countersignature`,
         documentId,
       });
     } else if (state === "unsigned") {
@@ -146,7 +148,7 @@ export async function verificationGroups(
       const status = pause?.signing_paused_at ? "Paused" : dueSignoffPhrase(due);
       push(contract.profile_id, {
         kind: "contract_unsigned",
-        label: `Employment contract — not signed yet · ${status}`,
+        label: `${docName} — not signed yet · ${status}`,
         documentId,
       });
     }

@@ -161,7 +161,7 @@ export async function runReminders(opts?: {
       .not("expiry_date", "is", null),
     admin
       .from("contracts")
-      .select("profile_id, expiry_date, period_type, signed_at, created_at")
+      .select("profile_id, kind, title, expiry_date, period_type, signed_at, created_at")
       .is("superseded_at", null),
     admin
       .from("hr_agreements")
@@ -257,7 +257,7 @@ export async function runReminders(opts?: {
   // contracts per person
   const contractsByProfile = new Map<
     string,
-    { expiry: string | null; fixed: boolean; signed: boolean; createdAt: string }[]
+    { expiry: string | null; fixed: boolean; signed: boolean; createdAt: string; other: boolean; title: string | null }[]
   >();
   for (const c of contracts ?? []) {
     const list = contractsByProfile.get(c.profile_id as string) ?? [];
@@ -266,6 +266,8 @@ export async function runReminders(opts?: {
       fixed: c.period_type === "fixed",
       signed: Boolean(c.signed_at),
       createdAt: c.created_at as string,
+      other: c.kind === "other",
+      title: (c.title as string | null) ?? null,
     });
     contractsByProfile.set(c.profile_id as string, list);
   }
@@ -369,10 +371,20 @@ export async function runReminders(opts?: {
     // business start_date
     const myContracts = contractsByProfile.get(p.id) ?? [];
     const overdueContract = myContracts.some(
-      (c) => !c.signed && isOverdue(contractDueDate(c.createdAt)),
+      (c) => !c.other && !c.signed && isOverdue(contractDueDate(c.createdAt)),
     );
     if (overdueContract) {
       sections.push({ heading: "Contract", items: ["Your contract is waiting for your signature"] });
+    }
+    // Other agreements (IFA etc.) - same one-week grace (migrations 0097, 0098).
+    const overdueOthers = myContracts.filter(
+      (c) => c.other && !c.signed && isOverdue(contractDueDate(c.createdAt)),
+    );
+    if (overdueOthers.length) {
+      sections.push({
+        heading: "Other agreements to sign",
+        items: overdueOthers.map((c) => `${c.title ?? "An agreement"} is waiting for your signature`),
+      });
     }
 
     // onboarding
@@ -521,12 +533,12 @@ export async function runReminders(opts?: {
             !c.signed &&
             isOverdue(contractDueDate(c.createdAt, s.signing_paused_days_banked))
           ) {
-            items.push(`${s.full_name}: contract not yet signed`);
+            items.push(`${s.full_name}: ${c.other ? (c.title ?? "agreement") : "contract"} not yet signed`);
           }
         }
       }
       if (items.length) {
-        sections.push({ heading: "Contracts overdue for signature", items: items.sort() });
+        sections.push({ heading: "Contracts and agreements overdue for signature", items: items.sort() });
       }
     }
 
