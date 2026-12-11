@@ -784,6 +784,7 @@ export default async function StaffRecordPage({
           profileId={person.id}
           contracts={contracts}
           canManage={canManageContract}
+          canSign={isOwnRecord}
           timezone={me.organisation_timezone}
           paused={Boolean(person.signing_paused_at)}
           pausedDaysBanked={person.signing_paused_days_banked as number}
@@ -799,6 +800,7 @@ export default async function StaffRecordPage({
           profileId={person.id}
           contracts={otherAgreements}
           canManage={canManageContract}
+          canSign={isOwnRecord}
           timezone={me.organisation_timezone}
           paused={Boolean(person.signing_paused_at)}
           pausedDaysBanked={person.signing_paused_days_banked as number}
