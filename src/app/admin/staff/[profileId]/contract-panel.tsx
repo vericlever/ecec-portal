@@ -55,14 +55,21 @@ function PdfPreview({ documentId, title }: { documentId: string; title: string }
         className="mt-2 hidden h-80 w-full rounded-md border border-slate-200 md:block"
         title={title}
       />
-      <a
-        href={href}
-        target="_blank"
-        rel="noreferrer"
-        className="mt-2 block rounded-md border border-slate-300 bg-slate-50 px-3 py-3 text-center text-sm font-medium text-slate-800 md:hidden"
-      >
-        Open document to read it
-      </a>
+      <div className="mt-2 md:hidden">
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          className="block rounded-md border border-slate-300 bg-slate-50 px-3 py-3 text-center text-sm font-medium text-slate-800"
+        >
+          Open document to read it
+        </a>
+        <p className="mt-1 text-xs text-slate-500">
+          This is for reading only. Do not sign inside your phone&apos;s PDF or
+          Drive app - come back to this page and sign in the signature box
+          below.
+        </p>
+      </div>
     </>
   );
 }
