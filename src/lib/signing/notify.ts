@@ -2,15 +2,13 @@ import type { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendEmail, esc } from "@/lib/email";
 import { logNotification, isEmailSuppressed } from "@/lib/notifications";
+import { siteUrl } from "@/lib/site-url";
 
 type ServerClient = ReturnType<typeof createClient>;
 
 const BUCKET = "documents";
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB, per the spec
 
-function siteUrl(): string {
-  return (process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.vericlever.site").replace(/\/+$/, "");
-}
 
 // Wording for the document being signed: an employment contract, or another
 // countersigned agreement with its own title (migrations 0097, 0098).

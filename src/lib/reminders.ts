@@ -9,6 +9,7 @@ import {
   isOverdue,
   signingState,
 } from "@/lib/signoff-clock";
+import { siteUrl } from "@/lib/site-url";
 
 // Step 19 reminder engine. Run once a day by the Vercel cron at
 // /api/cron/reminders. Builds one digest per person (staff or manager) covering
@@ -737,19 +738,13 @@ function renderText(d: Digest): string {
     for (const i of s.items) lines.push(`  - ${i}`);
     lines.push("");
   }
-  const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.vericlever.site").replace(
-    /\/+$/,
-    "",
-  );
+  const site = siteUrl();
   lines.push(`Sign in: ${site}`);
   return lines.join("\n");
 }
 
 function renderHtml(d: Digest): string {
-  const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.vericlever.site").replace(
-    /\/+$/,
-    "",
-  );
+  const site = siteUrl();
   const intro =
     d.kind === "staff_digest"
       ? `This is your weekly reminder of what is still outstanding on VeriClever for ${esc(d.orgName)}.`
