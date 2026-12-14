@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { fmtDateTime } from "@/lib/format-date";
 import { setParentAccessCode, generateParentAccessCode } from "./actions";
 import { CopyButton } from "./copy-button";
+import { siteUrl } from "@/lib/site-url";
 
 export const dynamic = "force-dynamic";
 
@@ -39,10 +40,7 @@ export default async function ParentPortalPage() {
     (accessRows ?? []).map((r) => [r.service_id as string, r as AccessRow]),
   );
 
-  const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.vericlever.site").replace(
-    /\/+$/,
-    "",
-  );
+  const site = siteUrl();
 
   return (
     <div>

@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { siteUrl } from "@/lib/site-url";
 
 // Build a first-login link for a staff account: a Supabase recovery token
 // wrapped in our own /auth/confirm URL, so the link the person clicks is on our
@@ -16,10 +17,7 @@ export async function generateFirstLoginLink(
     return { ok: false, error: error?.message ?? "Could not generate a login link." };
   }
 
-  const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.vericlever.site").replace(
-    /\/+$/,
-    "",
-  );
+  const site = siteUrl();
   const url = new URL("/auth/confirm", site);
   url.searchParams.set("token_hash", data.properties.hashed_token);
   url.searchParams.set("type", "recovery");
@@ -45,10 +43,7 @@ export async function generatePasswordResetLink(
     };
   }
 
-  const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.vericlever.site").replace(
-    /\/+$/,
-    "",
-  );
+  const site = siteUrl();
   const url = new URL("/auth/confirm", site);
   url.searchParams.set("token_hash", data.properties.hashed_token);
   url.searchParams.set("type", "recovery");
